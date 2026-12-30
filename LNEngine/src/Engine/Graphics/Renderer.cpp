@@ -12,6 +12,7 @@
 #include "Graphics/DynamicDescriptorAllocator.h"
 #include "Graphics/Resources/Mesh.h"
 #include "Graphics/Resources/Material.h"
+#include "Graphics/Resources/ComputeProgram.h"
 #include "Graphics/Resources/Texture.h"
 #include "Graphics/Resources/Pipeline.h"
 #include "Graphics/Resources/StorageBuffer.h"

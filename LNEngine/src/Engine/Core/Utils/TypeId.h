@@ -8,7 +8,7 @@ struct TypeIdHelper
 {
     static TypeId Get()
     {
-        static const char type_id_var;
+        static char type_id_var;
         return (TypeId)&type_id_var;
     }
 };
