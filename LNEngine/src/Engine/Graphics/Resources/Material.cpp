@@ -16,10 +16,6 @@
 
 namespace lne
 {
-//////////////////////////////////////////////////////////////////////////
-// Material //////////////////////////////////////////////////////////////
-//////////////////////////////////////////////////////////////////////////
-
 Material::Material(SafePtr<GfxTechnique> technique)
     : m_Technique(technique)
 {
@@ -100,6 +96,39 @@ void Material::SetTexture(const std::string& name, SafePtr<Texture> texture)
         m_Textures.emplace(name, texture);
 }
 
+bool Material::SetProperty(const std::string& name, TypeId typeID, const void* value, u64 size)
+{
+    if (m_Constants.contains(name) == false)
+        return false;
+    auto& matConsts = m_Constants.at(name);
+    bool success = true;
+    std::lock_guard<std::mutex> lock(m_DataMutex);
+    for (auto& matConst : matConsts)
+    {
+        if (IsOfShaderElementType(typeID, matConst.Element.Type) == false)
+        {
+            LNE_ERROR("Type mismatch when setting material property '{}'", name);
+            success = false;
+        }
+
+        MatPassDataHash hash{
+            .PassId = matConst.PassId,
+            .SetIndex = matConst.Element.SetIndex,
+            .Binding = matConst.Element.BindingIndex
+        };
+        if (m_PassData.contains(hash) == false) // normally shouldn't happen
+        {
+            LNE_ERROR("Pass data not found in material... what??");
+            success = false;
+        }
+        u8* passData = m_PassData.at(hash);
+        memcpy(passData + matConst.Element.Offset, value, size);
+        InvalidateMaterial();
+    }
+
+    return success;
+}
+
 void Material::InvalidateMaterial()
 {
     auto& renderer = ApplicationBase::GetRenderer();
@@ -110,7 +139,7 @@ void Material::InvalidateMaterial()
 
 bool Material::IsOfShaderElementType(TypeId typeId, ShaderElementType::Enum elemType)
 {
-    static const std::unordered_map<TypeId, ShaderElementType::Enum> typeMap = {
+    static const FlatHashMap<TypeId, ShaderElementType::Enum> typeMap = {
         { TypeIdHelper<float>::Get(), ShaderElementType::eFloat },
         { TypeIdHelper<glm::vec2>::Get(), ShaderElementType::eFloat2 },
         { TypeIdHelper<glm::vec3>::Get(), ShaderElementType::eFloat3 },
@@ -160,95 +189,4 @@ lne::SafePtr<class GfxPipeline> Material::GetPipeline(PassID passId, SafePtr<Fra
     m_AllocatedPipelines.emplace(hash, handle);
     return m_Technique->GetPipeline(passId, handle);
 }
-
-//////////////////////////////////////////////////////////////////////////
-// ComputeProgram ////////////////////////////////////////////////////////
-//////////////////////////////////////////////////////////////////////////
-
-ComputeProgram::ComputeProgram(SafePtr<ComputePipeline> pipeline)
-    : m_Pipeline(pipeline)
-{
-    DescriptorSet materialDescSet = m_Pipeline->m_Shader->GetReflectedData().DescriptorSets.at(0);
-
-    for (const auto& [binding, ub] : materialDescSet.UniformBuffers)
-        m_UniformBuffers.emplace(std::make_pair(ub.BindingIndex, SafePtr(lnnew UniformBuffer(m_Pipeline->m_Context, ub.Size))));
-
-    for (const auto& [name, element] : m_Pipeline->m_Shader->GetReflectedData().UniformElements)
-    {
-        if (element.SetIndex == 0)
-            m_ProgramConstants.emplace(name, element);
-    }
-    std::vector<vk::WriteDescriptorSet> progWriteDescriptorSets;
-    std::vector<vk::DescriptorBufferInfo> progUbInfo;
-    progUbInfo.reserve(m_UniformBuffers.size());
-    auto context = m_Pipeline->GetContext();
-
-    m_DescriptorSet = context->AllocateDescriptorSet(
-        pipeline->GetDescriptorSetLayouts()[0],
-        DescriptorType::eUniformOnly
-    );
-
-    for (const auto& [binding, ub] : m_UniformBuffers)
-    {
-        progUbInfo.emplace_back(ub->GetDescriptorInfo());
-        progWriteDescriptorSets.emplace_back(vk::WriteDescriptorSet{
-            m_DescriptorSet,
-            binding,
-            0,
-            1,
-            vk::DescriptorType::eUniformBuffer,
-            nullptr,
-            &progUbInfo.back(),
-            nullptr
-        });
-    }
-    context->GetDevice().updateDescriptorSets(progWriteDescriptorSets, nullptr);
-}
-
-ComputeProgram::~ComputeProgram()
-{
-    DescriptorSetDeletion descSetDeletion{
-        .Type = DescriptorType::eUniformOnly,
-        .DescriptorSet = m_DescriptorSet
-    };
-    ResourceDeletion resourceDeletion{
-        .Type = ResourceType::eDescriptorSet,
-        .Resource = descSetDeletion
-    };
-    ApplicationBase::GetRenderer().GetGfxContext()->EnqueueResourceDeletion(resourceDeletion);
-}
-
-void ComputeProgram::SetTexture(vk::CommandBuffer cmdBuffer, const std::string& name, SafePtr<Texture> texture, bool isStorage)
-{
-    bool success = false;
-    if (isStorage)
-        success = SetProperty<u32>(cmdBuffer, std::string(name), texture->GetBindlessStorageHandle());
-    else
-        success = SetProperty<u32>(cmdBuffer, std::string(name), texture->GetBindlessTextureHandle());
-
-    if (!success)
-    {
-        LNE_WARN("Texture property '{}' not found in material", name);
-        return;
-    }
-    if (m_Textures.contains(name))
-        m_Textures.at(name) = texture;
-    else
-        m_Textures.emplace(name, texture);
-}
-
-void ComputeProgram::Dispatch(u32 groupCountX, u32 groupCountY, u32 groupCountZ, bool immediate)
-{
-    ApplicationBase::GetRenderer().Dispatch(this, groupCountX, groupCountY, groupCountZ, immediate);
-}
-
-
-// TODO: make sure we use it just once instead of updating it for every single changes in the compute program
-void ComputeProgram::SetUniformBuffer(vk::CommandBuffer cmdBuffer, u32 binding, const void* data, u32 size, u32 offset)
-{
-    auto ub = m_UniformBuffers.at(binding);
-    auto& renderer = ApplicationBase::GetRenderer();
-    ub->CopyData(cmdBuffer, data, size, offset);
-}
-
 }
