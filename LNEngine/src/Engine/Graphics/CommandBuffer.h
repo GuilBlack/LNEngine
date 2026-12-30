@@ -1,12 +1,17 @@
 #pragma once
 #include "Engine/Graphics/Enums.h"
 #include "Engine/Graphics/Structs.h"
+#include "Engine/Core/SafePtr.h"
+#include "Engine/Graphics/Resources/Pipeline.h"
+#include <bitset>
 
 namespace lne
 {
 class GfxContext;
 class Texture;
 class Framebuffer;
+class PipelineBase;
+class ComputeProgram;
 
 class CommandBuffer
 {
@@ -72,13 +77,30 @@ public:
     * The framebuffer will be unbound when the command buffer is reset or destroyed.
     * You must use the EndRenderPass() function to unbind the framebuffer before binding another one.
     * @param framebuffer The framebuffer to bind. Must not be nullptr.
+    * @param renderPassID The ID of the render pass to begin.
     */
-    void BeginRenderPass(Framebuffer* framebuffer);
+    void                        BeginRenderPass(Framebuffer* framebuffer, PassID renderPassID);
 
     /**
     * Unbinds the currently bound framebuffer and does the necessary layout transitions.
     */
-    void EndRenderPass();
+    void                        EndRenderPass();
+#pragma endregion
+
+#pragma region Pipeline Operations
+    void                        BindPipeline(SafePtr<PipelineBase>& pipeline);
+    void                        SetDescriptorSet(u32 setIndex, vk::DescriptorSet descriptorSet);
+    void                        FlushDescriptorSets();
+    void                        ClearDescriptorSets();
+
+    /**
+    * Dispatches a compute program with the given number of workgroups in the x, y, and z dimensions.
+    * @param program The compute program to dispatch. Must not be nullptr.
+    * @param x The number of workgroups to dispatch in the x dimension.
+    * @param y The number of workgroups to dispatch in the y dimension.
+    * @param z The number of workgroups to dispatch in the z dimension.
+    */
+    void                        DispatchProgram(SafePtr<ComputeProgram>& program, u32 x, u32 y, u32 z);
 #pragma endregion
 
 #pragma region Utilities
@@ -87,19 +109,27 @@ public:
 #pragma endregion
 
 private:
-    Type                        m_Type;
-    EQueueFamilyType            m_QueueType;
-    bool                        m_IsRecording{ false };
+    Type                            m_Type;
+    EQueueFamilyType                m_QueueType;
+    bool                            m_IsRecording{ false };
 
-    vk::CommandPool             m_CommandPoolRef;
-    vk::CommandBuffer           m_CommandBuffer;
+    vk::CommandPool                 m_CommandPoolRef;
+    vk::CommandBuffer               m_CommandBuffer;
 
-    Framebuffer*                m_BoundFramebuffer{ nullptr }; // resource that outlasts the command buffer, so we don't own it
+    Framebuffer*                    m_BoundFramebuffer{ nullptr }; // resource that outlasts the command buffer, so we don't own it
+    PassID                          m_BoundRenderPassID{ ~0ull };
+
+    SafePtr<PipelineBase>           m_BoundPipeline;
+    vk::DescriptorSet               m_BoundDescriptorSets[32];
+    u32                             m_DirtyDescriptorSetMask{ 0 };
+    u32                             m_MaxDescriptorSets{ 0 };
 
 private:
     CommandBuffer(const CommandBuffer&) = delete;
     CommandBuffer& operator=(const CommandBuffer&) = delete;
     CommandBuffer(CommandBuffer&&) = delete;
     CommandBuffer& operator=(CommandBuffer&&) = delete;
+
+    vk::PipelineBindPoint GetBindPointFromPipelineType(PipelineType::Enum type) const;
 };
 }

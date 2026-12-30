@@ -13,10 +13,11 @@ class FrameGraph;
 class CommandBuffer;
 struct FrameGraphNode;
 
-PassID MakePassID(std::string_view name);
 
 class RenderPass : public RefCountBase
 {
+public:
+    static PassID MakePassID(std::string_view name);
 public:
     RenderPass() = default;
     virtual ~RenderPass() = default;

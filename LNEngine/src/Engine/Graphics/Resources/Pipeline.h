@@ -1,6 +1,7 @@
 #pragma once
 #include "Shader.h"
 #include "Engine/Graphics/Framebuffer.h"
+#include "Engine/Graphics/Enums.h"
 #include "Engine/Core/SafePtr.h"
 #include "Engine/GlobalUtils.h"
 
@@ -9,21 +10,22 @@ namespace lne
 class FrameGraph;
 class GfxContext;
 class Shader;
+
 class PipelineBase : public RefCountBase
 {
 public:
     virtual ~PipelineBase();
 
-    // Pure virtual binding method
     void Bind(const vk::CommandBuffer& cmdBuffer) const;
 
     SafePtr<GfxContext>                         GetContext() const { return m_Context; }
     vk::PipelineLayout                          GetLayout() const { return m_Layout; }
     vk::Pipeline                                GetPipeline() const { return m_Pipeline; }
+    PipelineType::Enum                          GetPipelineType() const { return m_Type; }
     [[nodiscard]] std::vector<vk::DescriptorSetLayout> GetDescriptorSetLayouts() const { return m_Shader->GetDescriptorSetLayouts(); }
 
 protected:
-    PipelineBase(SafePtr<GfxContext> ctx, const std::string& name, vk::PipelineBindPoint bindPoint);
+    PipelineBase(SafePtr<GfxContext> ctx, const std::string& name, vk::PipelineBindPoint bindPoint, PipelineType::Enum type);
 
     vk::PipelineLayout                          CreatePipelineLayout(const std::vector<vk::DescriptorSetLayout>& layouts,
                                             const std::vector<vk::PushConstantRange>& pcRanges);
@@ -40,6 +42,7 @@ protected:
     vk::PipelineLayout      m_Layout{};
     vk::PipelineBindPoint   m_BindPoint{};
     std::string             m_Name{};
+    PipelineType::Enum      m_Type{ PipelineType::eUnknown };
 };
 
 #pragma region Graphics pipeline

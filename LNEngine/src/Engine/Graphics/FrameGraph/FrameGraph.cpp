@@ -201,29 +201,29 @@ void FrameGraph::Execute(CommandBuffer* commandBuffer, WorldRenderer* worldRende
         }
         if (node->Type == RenderPassType::eGraphics)
         {
-            vk::Extent3D extent = node->Framebuffer.GetExtent();
+            vk::Extent3D extent   = node->Framebuffer.GetExtent();
             vk::Viewport viewport = { 0.0f, 0.0f, (float)extent.width, (float)extent.height, 0.0f, 1.0f };
-            viewport.y += viewport.height;
-            viewport.height *= -1;
+            viewport.y           += viewport.height;
+            viewport.height      *= -1;
+            vk::Rect2D scissor    = { {0, 0}, vk::Extent2D{ extent.width, extent.height } };
             commandBuffer->SetViewport(viewport);
-            vk::Rect2D scissor = { {0, 0}, vk::Extent2D{ extent.width, extent.height } };
             commandBuffer->SetScissor(scissor);
         }
+        auto& renderPass = node->RenderPass;
+        LNE_ASSERT(renderPass != nullptr, "Node has no render pass");
 
-        LNE_ASSERT(node->RenderPass != nullptr, "Node has no render pass");
-
-        node->RenderPass->PreExecute(commandBuffer, this, node);
+        renderPass->PreExecute(commandBuffer, this, node);
         if (node->Type == RenderPassType::eGraphics)
-            commandBuffer->BeginRenderPass(&node->Framebuffer);
+            commandBuffer->BeginRenderPass(&node->Framebuffer, renderPass->GetID());
 
         //commandBuffer.executeCommands(secondaryCommandBuffers[i]);
 
-        node->RenderPass->Execute(commandBuffer, worldRenderer, this, node);
-        
+        renderPass->Execute(commandBuffer, worldRenderer, this, node);
+
         if (node->Type == RenderPassType::eGraphics)
             commandBuffer->EndRenderPass();
 
-        node->RenderPass->PostExecute(commandBuffer, this, node);
+        renderPass->PostExecute(commandBuffer, this, node);
 
         commandBuffer->PopLabel();
     }

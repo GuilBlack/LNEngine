@@ -121,6 +121,16 @@ enum Enum : char
 constexpr u32 NUM_MATERIAL_SET_INDICES = 8;
 }
 
+namespace PipelineType
+{
+enum Enum : u8
+{
+    eUnknown = 0,
+    eGraphics,
+    eCompute
+};
+}
+
 namespace FrameGraphResourceType
 {
 enum Enum : u8

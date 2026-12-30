@@ -110,7 +110,7 @@ private:
     FlatHashMap<MaterialPipelineHash, PipelineHandle, boost::hash<lne::MaterialPipelineHash>>       m_AllocatedPipelines;
     bool                                            m_IsTransparent{ false };
     TextureMap                                      m_Textures;
-    u32                                        m_DirtyFrames{ 0 };
+    u32                                             m_DirtyFrames{ 0 };
     ShaderDomain::Enum                              m_MaterialType{ ShaderDomain::eUnknown };
 
 private:

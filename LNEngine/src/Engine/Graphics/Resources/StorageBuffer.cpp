@@ -7,7 +7,6 @@
 #include "Core/ApplicationBase.h"
 #include "Engine/Resources/GfxLoader.h"
 #include "Engine/Graphics/Renderer.h"
-#include "Engine/Graphics/CommandPoolManager.h"
 #include "Engine/Graphics/DynamicDescriptorAllocator.h"
 #include "Engine/Graphics/Resources/Texture.h"
 

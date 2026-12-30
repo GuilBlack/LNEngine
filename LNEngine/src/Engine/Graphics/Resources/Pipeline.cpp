@@ -28,8 +28,8 @@ void PipelineBase::Bind(const vk::CommandBuffer& cmdBuffer) const
     cmdBuffer.bindPipeline(m_BindPoint, m_Pipeline);
 }
 
-PipelineBase::PipelineBase(SafePtr<GfxContext> ctx, const std::string& name, vk::PipelineBindPoint bindPoint)
-    : m_Context(ctx), m_Name(name), m_BindPoint(bindPoint)
+PipelineBase::PipelineBase(SafePtr<GfxContext> ctx, const std::string& name, vk::PipelineBindPoint bindPoint, PipelineType::Enum type)
+    : m_Context(ctx), m_Name(name), m_BindPoint(bindPoint), m_Type(type)
 {}
 
 vk::PipelineLayout PipelineBase::CreatePipelineLayout(const std::vector<vk::DescriptorSetLayout>& layouts,
@@ -85,7 +85,7 @@ BlendState& BlendState::SetColorWriteMask(EBlendColorWriteMask mask)
 }
 
 GfxPipeline::GfxPipeline(SafePtr<GfxContext> ctx, const GraphicsPipelineDesc& desc)
-    : PipelineBase(ctx, desc.Name, vk::PipelineBindPoint::eGraphics), m_Desc(desc)
+    : PipelineBase(ctx, desc.Name, vk::PipelineBindPoint::eGraphics, PipelineType::eGraphics), m_Desc(desc)
 {
     static constexpr vk::PipelineVertexInputStateCreateInfo vertexInputStateInfo({}, 0, nullptr, 0, nullptr);
     static constexpr std::array<vk::DynamicState, 2> dynamicStates = { vk::DynamicState::eViewport, vk::DynamicState::eScissor };
@@ -264,7 +264,7 @@ GfxPipeline::GfxPipeline(SafePtr<GfxContext> ctx, const GraphicsPipelineDesc& de
 }
 
 GfxPipeline::GfxPipeline(SafePtr<Shader> shader, GraphicsPipelineDescV2& desc)
-    : PipelineBase(shader->m_Context, desc.Shader->GetName(), vk::PipelineBindPoint::eGraphics)
+    : PipelineBase(shader->m_Context, desc.Shader->GetName(), vk::PipelineBindPoint::eGraphics, PipelineType::eGraphics)
 {
     static constexpr vk::PipelineVertexInputStateCreateInfo vertexInputStateInfo({}, 0, nullptr, 0, nullptr);
     static constexpr std::array<vk::DynamicState, 2> dynamicStates = { vk::DynamicState::eViewport, vk::DynamicState::eScissor };
@@ -447,7 +447,7 @@ GfxPipeline::GfxPipeline(SafePtr<Shader> shader, GraphicsPipelineDescV2& desc)
 #pragma endregion
 
 ComputePipeline::ComputePipeline(SafePtr<GfxContext> ctx, const ComputePipelineDesc& desc)
-    : PipelineBase(ctx, desc.Name, vk::PipelineBindPoint::eCompute), m_Desc(desc)
+    : PipelineBase(ctx, desc.Name, vk::PipelineBindPoint::eCompute, PipelineType::eCompute), m_Desc(desc)
 {
     m_Shader = ctx->CreateShader(desc.PathToShader);
     std::string entryPoint = m_Shader->GetHeader().StageHeaders.at(ShaderStage::eCompute).EntryPoint;

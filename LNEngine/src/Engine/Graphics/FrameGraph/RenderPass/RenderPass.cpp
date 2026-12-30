@@ -16,7 +16,8 @@ void RenderPass::OnBindInternal(FrameGraph* frameGraph, FrameGraphNode* node)
     OnBind(frameGraph, node);
 }
 
-lne::PassID MakePassID(std::string_view name)
+// TODO: switch the u64 to an i64 so that we can use the last bit as a flag to indicate if the pass is valid.
+lne::PassID RenderPass::MakePassID(std::string_view name)
 {
     // FNV-1a hash
     constexpr u64 prime = 0x100000001b3;

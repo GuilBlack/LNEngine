@@ -9,13 +9,14 @@
 #include "Graphics/Framebuffer.h"
 #include "Graphics/Resources/Texture.h"
 #include "Graphics/Resources/StorageBuffer.h"
+#include "Engine/Graphics/Resources/Pipeline.h"
 
 namespace lne
 {
 CommandBuffer::CommandBuffer(GfxContext* contextRef, vk::CommandPool commandPoolRef,
                              EQueueFamilyType queueType, Type type,
                              std::string_view name)
-    : m_CommandPoolRef(commandPoolRef), m_QueueType(queueType), m_Type(type)
+    : m_CommandPoolRef(commandPoolRef), m_QueueType(queueType), m_Type(type), m_BoundPipeline(nullptr)
 {
     vk::CommandBufferLevel level;
     switch (type)
@@ -34,12 +35,19 @@ CommandBuffer::CommandBuffer(GfxContext* contextRef, vk::CommandPool commandPool
     vk::CommandBufferAllocateInfo allocInfo(m_CommandPoolRef, level, 1);
     VK_CHECK(contextRef->GetDevice().allocateCommandBuffers(&allocInfo, &m_CommandBuffer));
     contextRef->SetVkObjectName(m_CommandBuffer, name);
+    u32 maxDesc = std::min(contextRef->GetProperties().limits.maxBoundDescriptorSets, 32u);
+
+    for (u32 i = 0u; i < maxDesc; ++i)
+        m_BoundDescriptorSets[i] = nullptr;
+    m_MaxDescriptorSets = maxDesc;
 }
 
 #pragma region CommandBuffer Operations
 void CommandBuffer::ClearState()
 {
-
+    m_BoundFramebuffer = nullptr;
+    m_BoundPipeline    = nullptr;
+    ClearDescriptorSets();
 }
 
 void CommandBuffer::BeginRecording(vk::CommandBufferUsageFlags usage)
@@ -349,7 +357,7 @@ void CommandBuffer::SetScissor(const vk::Rect2D& scissor)
     m_CommandBuffer.setScissor(0, scissor);
 }
 
-void CommandBuffer::BeginRenderPass(Framebuffer* framebuffer)
+void CommandBuffer::BeginRenderPass(Framebuffer* framebuffer, PassID renderPassID)
 {
     LNE_ASSERT(m_QueueType == EQueueFamilyType::Graphics,
                "BeginRenderPass can only be called on graphics command buffers.");
@@ -357,6 +365,7 @@ void CommandBuffer::BeginRenderPass(Framebuffer* framebuffer)
     LNE_ASSERT(framebuffer != nullptr, "Cannot bind a null framebuffer.");
 
     m_BoundFramebuffer     = framebuffer;
+    m_BoundRenderPassID    = renderPassID;
     auto& colorAttachments = m_BoundFramebuffer->GetColorAttachments();
     auto& depthAttachment  = m_BoundFramebuffer->GetDepthAttachment();
 
@@ -447,7 +456,97 @@ void CommandBuffer::EndRenderPass()
     if (m_BoundFramebuffer->HasDepth())
         TransitionLayout(depthAttachment.Texture.GetPtr(), depthAttachment.FinalLayout);
 
-    m_BoundFramebuffer = nullptr;
+    m_BoundFramebuffer  = nullptr;
+    m_BoundRenderPassID = ~0;
+    m_BoundPipeline     = nullptr;
+    ClearDescriptorSets();
+}
+#pragma endregion
+
+#pragma region Pipeline Operations
+void CommandBuffer::BindPipeline(SafePtr<PipelineBase>& pipeline)
+{
+    LNE_ASSERT(pipeline->GetPipelineType() != PipelineType::eUnknown, "Cannot bind a pipeline with unknown type.");
+    switch (pipeline->GetPipelineType())
+    {
+    case PipelineType::eGraphics:
+    {
+        LNE_ASSERT(m_QueueType == EQueueFamilyType::Graphics,
+                   "Cannot bind a graphics pipeline on a non-graphics command buffer.");
+        m_CommandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->GetPipeline());
+        break;
+    }
+    case PipelineType::eCompute:
+    {
+        LNE_ASSERT(m_QueueType == EQueueFamilyType::Compute || m_QueueType == EQueueFamilyType::Graphics,
+                   "Cannot bind a compute pipeline on a non-compute or non-graphics command buffer.");
+        m_CommandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, pipeline->GetPipeline());
+        break;
+    }
+    }
+    m_BoundPipeline = pipeline;
+    ClearDescriptorSets();
+}
+
+void CommandBuffer::SetDescriptorSet(u32 setIndex, vk::DescriptorSet descriptorSet)
+{
+    LNE_ASSERT(m_QueueType == EQueueFamilyType::Graphics || m_QueueType == EQueueFamilyType::Compute,
+               "Descriptor sets can only be set on graphics or compute command buffers.");
+    LNE_ASSERT(setIndex < m_MaxDescriptorSets, "Descriptor set index out of bounds.");
+    m_BoundDescriptorSets[setIndex] = descriptorSet;
+    m_DirtyDescriptorSetMask |= (1 << setIndex);
+}
+
+void CommandBuffer::FlushDescriptorSets()
+{
+    LNE_ASSERT(m_QueueType != EQueueFamilyType::Transfer, "Descriptor sets can only be flushed on graphics or compute command buffers.");
+    LNE_ASSERT(m_BoundPipeline != nullptr, "Cannot flush descriptor sets without a bound pipeline.");
+    vk::PipelineBindPoint bindPoint = GetBindPointFromPipelineType(m_BoundPipeline->GetPipelineType());
+    if (m_QueueType == EQueueFamilyType::Compute)
+        LNE_ASSERT(bindPoint == vk::PipelineBindPoint::eCompute, "This command buffer is of Compute type. Bound pipeline is not a compute pipeline.");
+
+    if (m_DirtyDescriptorSetMask == 0)
+        return;
+
+    u32 count      = 0;
+    u32 rangeStart = 0;
+    for (u32 i = 0; i < m_MaxDescriptorSets; ++i)
+    {
+        if (m_DirtyDescriptorSetMask & (1u << i))
+        {
+            if (count == 0)
+                rangeStart = i;
+            count++;
+        }
+        else if (count > 0)
+        {
+            m_CommandBuffer.bindDescriptorSets(bindPoint, m_BoundPipeline->GetLayout(),
+                                               rangeStart, count, 
+                                               &m_BoundDescriptorSets[rangeStart],
+                                               0, nullptr);
+            count = 0;
+        }
+    }
+    if (count > 0)
+    {
+        m_CommandBuffer.bindDescriptorSets(bindPoint, m_BoundPipeline->GetLayout(),
+                                           rangeStart, count,
+                                           &m_BoundDescriptorSets[rangeStart],
+                                           0, nullptr);
+    }
+    m_DirtyDescriptorSetMask = 0;
+}
+
+void CommandBuffer::ClearDescriptorSets()
+{
+    for (u32 i = 0; i < m_MaxDescriptorSets; i++)
+        m_BoundDescriptorSets[i] = nullptr;
+    m_DirtyDescriptorSetMask = 0;
+}
+
+void CommandBuffer::DispatchProgram(SafePtr<ComputeProgram>& program, u32 x, u32 y, u32 z)
+{
+    
 }
 #pragma endregion
 
@@ -464,6 +563,19 @@ void CommandBuffer::PushLabel(std::string_view label, const glm::vec4& color)
 void CommandBuffer::PopLabel()
 {
     m_CommandBuffer.endDebugUtilsLabelEXT();
+}
+vk::PipelineBindPoint CommandBuffer::GetBindPointFromPipelineType(PipelineType::Enum type) const
+{
+    switch (type)
+    {
+    case PipelineType::eGraphics:
+        return vk::PipelineBindPoint::eGraphics;
+    case PipelineType::eCompute:
+        return vk::PipelineBindPoint::eCompute;
+    default:
+        LNE_ASSERT(false, "Invalid pipeline type.");
+        return vk::PipelineBindPoint::eGraphics;
+    }
 }
 #pragma endregion
 

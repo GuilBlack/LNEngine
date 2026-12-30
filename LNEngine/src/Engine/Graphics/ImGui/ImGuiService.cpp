@@ -4,10 +4,11 @@
 #include "../GfxContext.h"
 #include "Graphics/Resources/Texture.h"
 #include "../Renderer.h"
-#include "../CommandPoolManager.h"
 #include "../DynamicDescriptorAllocator.h"
+#include "Graphics/CommandBuffer.h"
 #include "../Framebuffer.h"
 #include "Engine/Resources/GfxLoader.h"
+#include "Engine/Graphics/FrameGraph/RenderPass/RenderPass.h"
 #include "Core/Utils/Log.h"
 #include <Core/Utils/Profiling.h>
 #include "Core/Utils/_Defines.h"
@@ -377,9 +378,9 @@ void ImGuiService::EndFrame()
                 u32 imageIndex = m_Swapchain->GetCurrentFrameIndex();
                 auto& renderer = ApplicationBase::GetRenderer();
                 CommandBuffer* cmdBuffer = m_GraphicsContext->GetPrimaryCommandBuffer();
-
+                u64 passID = RenderPass::MakePassID("ImGui");
                 cmdBuffer->PushLabel("ImGui");
-                cmdBuffer->BeginRenderPass(&m_Framebuffers[imageIndex]);
+                cmdBuffer->BeginRenderPass(&m_Framebuffers[imageIndex], passID);
 
                 RenderDrawData(ddCopy, cmdBuffer->GetVkCommandBuffer());
 

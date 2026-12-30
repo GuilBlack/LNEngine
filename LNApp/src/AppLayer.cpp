@@ -346,7 +346,7 @@ void AppLayer::OnAttach()
     SafePtr meshletTech = renderer.GetTechnique("DefaultMeshletOpaque");
     if (meshletTech)
     {
-        PipelineHandle pipeline = meshletTech->CreateOrGetPipeline(lne::MakePassID("GBufferPass"), m_FrameGraph);
+        PipelineHandle pipeline = meshletTech->CreateOrGetPipeline(lne::RenderPass::MakePassID("GBufferPass"), m_FrameGraph);
     }
     m_MeshletMaterial = lnnew Material(meshletTech);
     m_MeshletMaterial->SetProperty("uColor", glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));

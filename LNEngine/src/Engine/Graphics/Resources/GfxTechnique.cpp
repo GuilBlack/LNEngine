@@ -22,7 +22,7 @@ GfxTechnique::GfxTechnique(const GfxTechniqueDesc& desc)
         PassBinding binding{
             .PassEffect = passDesc.PassEffect,
         };
-        m_Passes.emplace(MakePassID(passDesc.PassName), binding);
+        m_Passes.emplace(RenderPass::MakePassID(passDesc.PassName), binding);
     }
 }
 
