@@ -49,7 +49,7 @@ private:
     struct ThreadCommandContext
     {
         vk::CommandPool                     CommandPool{};
-        ObjectPool<CommandBuffer>           CommandBuffers{};
+        ObjectPool<CommandBuffer>           CommandBuffers{}; // TODO: consider using a vector of CommandBuffer* using the SlabAllocator instead of ObjectPool.
         CommandBufferHandle                 PrimaryCommandBuffer{};
         bool                                IsPrimaryCommandBufferUsed{ false };
         std::vector<CommandBufferHandle>    SecondaryCommandBuffers{}; // associated with render passes

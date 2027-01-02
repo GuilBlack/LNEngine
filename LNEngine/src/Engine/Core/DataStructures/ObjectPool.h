@@ -1,8 +1,9 @@
 #pragma once
+#include "Engine/GlobalUtils.h"
 #include "Engine/Core/Utils/_Defines.h"
 #include "Engine/Core/Utils/Log.h"
+#include "Engine/Core/Memory/Alloc.h"
 #include "Engine/Core/Memory/SlabAllocator.h"
-#include "Engine/GlobalUtils.h"
 #include <new>
 // !!!! THIS IS ONLY FOR DEFAULT CONSTRUCTIBLE TYPES !!!!
 
@@ -20,7 +21,7 @@ static constexpr ObjectPoolHandle INVALID_OBJECT_POOL_HANDLE = nullptr;
  * UB behavior and leaks if not since the object is ONLY destroyed IF the Deallocate
  * method is called.
  */
-template <typename ObjType>
+template <typename ObjType, AllocatorConstraint AllocatorT = SlabAllocator>
 class ObjectPool
 {
 public:
@@ -46,10 +47,10 @@ public:
 public:
     /**
      * Constructor.
-     * @param allocator OPTIONAL. If nullptr, it will create its own SlabAllocator. 
+     * @param allocator OPTIONAL. If nullptr, it will create its own AllocatorT. 
      * It's optional if we ever have the need for an external allocator.
      */
-    explicit ObjectPool(SlabAllocator* allocator = nullptr)
+    explicit ObjectPool(AllocatorT* allocator = nullptr)
     {
         constexpr std::size_t blockSize = GlobalUtils::AlignmentRoundUp(sizeof(Node), alignof(Node));
         constexpr std::size_t alignment = alignof(Node);
@@ -58,13 +59,13 @@ public:
         {
             LNE_ASSERT(allocator->GetBlockSize() == blockSize &&
                        allocator->GetAlignment() == alignment,
-                       std::format("SlabAllocator mismatch for ObjectPool."));
+                       std::format("AllocatorT mismatch for ObjectPool."));
             m_Allocator = allocator;
             m_OwnsAllocator = false;
         }
         else
         {
-            m_Allocator = lnnew SlabAllocator(blockSize, alignment);
+            m_Allocator = lnnew AllocatorT(blockSize, alignment);
             m_OwnsAllocator = true;
         }
     }
@@ -112,15 +113,18 @@ public:
     template <class... Args>
     ObjectPoolHandle Allocate(Args&&... args) requires std::constructible_from<ObjType, Args...>
     {
-        Node* node = static_cast<Node*>(m_Allocator->Allocate());
+        void* memory = m_Allocator->Allocate();
+        Node* node = ::new (memory) Node();
 
         try
         {
-            std::construct_at(node);
-            std::construct_at(node->GetObjectPtr(), std::forward<Args>(args)...);
+            std::construct_at(
+                reinterpret_cast<ObjType*>(node->Allocation),
+                std::forward<Args>(args)...);
         }
         catch (...)
         {
+            std::destroy_at(node);
             m_Allocator->Deallocate(node);
             throw;
         }
@@ -175,7 +179,7 @@ public:
 
     bool                        IsEmpty() const noexcept { return m_LiveHead == nullptr; }
 
-    const SlabAllocator&        GetAllocator() const { return *m_Allocator; }
+    const AllocatorT&           GetAllocator() const { return *m_Allocator; }
     bool                        OwnsAllocator() const { return m_OwnsAllocator; }
 
     // FOR DEBUGGING PURPOSES!!
@@ -183,7 +187,7 @@ public:
     const Node* const           GetLiveTail() const { return m_LiveTail; }
 
 private:
-    SlabAllocator*          m_Allocator{};
+    AllocatorT*             m_Allocator{};
     bool                    m_OwnsAllocator{};
 
     Node*                   m_LiveHead{};

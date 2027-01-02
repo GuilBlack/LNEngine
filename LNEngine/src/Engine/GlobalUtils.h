@@ -42,13 +42,16 @@ public:
 
     static constexpr std::size_t AlignmentRoundUp(std::size_t size, std::size_t alignment)
     {
+        assert(alignment != 0);
         return (size + alignment - 1) / alignment * alignment;
     }
 
     // faster than the normal but only works with alignments that are pow of 2 (so in theory, any alignment)
     static constexpr std::size_t PowOfTwoAlignmentRoundUp(std::size_t size, std::size_t alignment)
     {
-        return  (size + alignment - 1) & ~(alignment - 1);
+        assert(std::has_single_bit(alignment));
+        std::size_t mask = alignment - 1;
+        return (size + mask) & ~mask;
     }
 
 

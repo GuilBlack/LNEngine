@@ -1,76 +1,74 @@
 #include "SlabAllocator.h"
 #include "Engine/Core/Memory/Alloc.h"
-#include "Engine/Core/Utils/_Defines.h"
+#include <bit>
+#include <new>
 
 namespace lne
 {
-SlabAllocator::SlabAllocator(std::size_t blockSize, std::size_t alignment, std::size_t slabBytes /*= 0*/) : m_BlockSize{ std::max(blockSize, sizeof(void*)) }, m_Alignment{ std::max(alignment, alignof(void*)) },
-m_SlabSize{ std::max(slabBytes, sizeof(void*)) }
+SlabAllocatorCore::SlabAllocatorCore(std::size_t blockSize, std::size_t alignment, std::size_t slabBytes /*= 0*/, std::size_t maxSlabBytes /*= INIT_MAX_GROWTH_SIZE*/)
+    : m_BlockSize{ std::max(blockSize, sizeof(FreeBlockNode)) },
+    m_Alignment{ std::max(alignment, alignof(FreeBlockNode)) }, m_MaxSlabSize{ maxSlabBytes }
 {
+    LNE_ASSERT(std::has_single_bit(alignment), "Slab alignment must be a power of two!");
+
     m_BlockSize = GlobalUtils::AlignmentRoundUp(m_BlockSize, m_Alignment);
 
-    if (m_SlabSize == 0)
-    {
-        m_SlabSize = GetKiloByte(2);
-        if (m_BlockSize > (m_SlabSize >> 4) + sizeof(SlabNode))
-            m_SlabSize = m_BlockSize * 16 + sizeof(SlabNode); // arbitrary
-    }
-    m_SlabSize = RoundUpToVPages(m_SlabSize);
+    const std::size_t overhead   = sizeof(SlabNode) + (m_Alignment - 1);
+    const std::size_t blockCount = slabBytes == 0 ? 16 : 1;
+    LNE_ASSERT(m_BlockSize <= (SIZE_MAX - overhead) / blockCount, "Slab size exceeds SIZE_MAX!");
+
+    const std::size_t minimumSize = overhead + blockCount * m_BlockSize;
+    m_NextSlabSize                = RoundUpToVPages(std::max(slabBytes, minimumSize));
 }
 
-SlabAllocator::~SlabAllocator()
+SlabAllocatorCore::~SlabAllocatorCore()
 {
     while (m_CurrentSlab != nullptr)
     {
-        m_SlabSize /= 2;
-        SlabNode* tmp = m_CurrentSlab->Next;
-        LneVirtualFree(m_CurrentSlab, m_SlabSize);
-        m_CurrentSlab = tmp;
+        SlabNode* slab = m_CurrentSlab;
+        m_CurrentSlab  = slab->Next;
+        LneVirtualFree(slab, slab->Size);
     }
 }
 
-void* SlabAllocator::Allocate()
+void* SlabAllocatorCore::AllocateImpl()
 {
-    if (m_CurrentBlock >= m_EndOfSlab && m_FreedBlockHead == nullptr)
-        Grow();
-    void* ret = nullptr;
-
-    if (m_FreedBlockHead != nullptr)
+    if (m_FreedBlockHead)
     {
-        ret = m_FreedBlockHead;
-        m_FreedBlockHead = m_FreedBlockHead->Next;
-        return ret;
+        auto* block      = m_FreedBlockHead;
+        m_FreedBlockHead = block->Next;
+        return block;
     }
-    ret = m_CurrentBlock;
-    m_CurrentBlock = m_CurrentBlock + m_BlockSize;
-    return ret;
+
+    if (m_CurrentBlock == m_EndOfSlab)
+        Grow();
+
+    auto* block     = m_CurrentBlock;
+    m_CurrentBlock += m_BlockSize;
+    return block;
 }
 
-void SlabAllocator::Deallocate(void* block)
+void SlabAllocatorCore::DeallocateImpl(void* block)
 {
-    FreeBlockNode* tmp = (FreeBlockNode*)block;
-    tmp->Next = m_FreedBlockHead;
-    m_FreedBlockHead = tmp;
+    LNE_ASSERT(reinterpret_cast<std::uintptr_t>(block) % m_Alignment == 0, "Misaligned slab block");
+    LNE_ASSERT(block != m_FreedBlockHead, "Slab block was already returned");
+    m_FreedBlockHead = ::new(block) FreeBlockNode{ m_FreedBlockHead };
 }
 
-void SlabAllocator::Grow()
+void SlabAllocatorCore::Grow()
 {
-    SlabNode* allocation = (SlabNode*)LneVirtualAlloc(m_SlabSize);
-    allocation->Next = m_CurrentSlab;
-    m_CurrentSlab = allocation;
+    void* memory = LneVirtualAlloc(m_NextSlabSize);
+    LNE_ASSERT(memory != nullptr, "Failed to allocate virtual memory for slab");
 
-    m_CurrentBlock = (u8*)m_CurrentSlab + sizeof(SlabNode);
-    m_EndOfSlab = (u8*)m_CurrentSlab + m_SlabSize;
+    void* firstBlock   = static_cast<u8*>(memory) + sizeof(SlabNode);
+    std::size_t usable = m_NextSlabSize - sizeof(SlabNode);
+    LNE_ASSERT(std::align(m_Alignment, m_BlockSize, firstBlock, usable), "Slab must fit at least one aligned block");
 
-    std::uintptr_t addr = reinterpret_cast<std::uintptr_t>(m_CurrentBlock);
-    std::size_t mis = addr % m_Alignment;
-    if (mis) 
-        m_CurrentBlock += (m_Alignment - mis);
+    m_CurrentSlab  = ::new(memory) SlabNode{ m_CurrentSlab, m_NextSlabSize };
+    m_CurrentBlock = static_cast<u8*>(firstBlock);
+    m_EndOfSlab    = m_CurrentBlock + (usable / m_BlockSize) * m_BlockSize;
 
-    std::size_t usable = (std::size_t)(m_EndOfSlab - m_CurrentBlock);
-    std::size_t count = usable / m_BlockSize;
-
-    m_EndOfSlab = m_CurrentBlock + m_BlockSize * count;
-    m_SlabSize *= 2;
+    // Limit automatic growth while preserving larger initial slab sizes.
+    m_NextSlabSize = std::min(m_NextSlabSize * 2, m_MaxSlabSize);
 }
 }
